@@ -1,0 +1,90 @@
+# ClipMint
+
+Turns long videos into vertical (9:16) clips of 30 to 90 seconds. Everything runs on your own
+computer: transcription, the LLM that picks the moments, face detection and rendering. No cloud
+API and no GPU required.
+
+```mermaid
+flowchart LR
+    A[File or URL] --> B[Audio<br/>ffmpeg]
+    B --> C[Transcript<br/>faster-whisper]
+    C -->|enough speech| D[LLM picks sentences<br/>Ollama]
+    C -->|little speech| E[Loudness peaks<br/>NumPy]
+    D --> F[Framing<br/>YuNet faces + scene cuts]
+    E --> F
+    F --> G[Vertical clips<br/>ffmpeg]
+```
+
+## Getting started
+
+Requirements: Linux, [ffmpeg](https://ffmpeg.org), [uv](https://docs.astral.sh/uv/), Node 22+ and
+[Ollama](https://ollama.com).
+
+```sh
+ollama pull qwen3.5:4b
+(cd frontend && npm ci && npm run build)
+cd backend
+uv run clipmint serve        # http://127.0.0.1:8000
+```
+
+There is also a command line: `uv run clipmint process VIDEO_OR_URL`.
+
+The Whisper and face detection models are downloaded on first use. Videos and clips are kept in
+`data/`; to delete a video, delete its folder. Only import videos that you own or may reuse.
+
+## How it works
+
+**The LLM points, the code measures.** A 4B model judges text well but is unreliable with numbers.
+It receives numbered sentences and answers with sentence IDs, constrained by a JSON schema. The
+code turns IDs into times, enforces 30-90 seconds at sentence boundaries and removes overlaps.
+Invalid answers are retried, and if none is usable the loudness peaks take over.
+
+**One heavy model at a time.** The target machine has 6.5 GB of RAM. Whisper runs in a process that
+exits when done, which is the only dependable way to return its memory, and the LLM is unloaded
+after use. If the system kills Whisper for lack of memory, the user gets a clear message.
+
+**Resuming is just "does the file exist?".** Each stage writes one output, moved into place only
+when complete. After a crash, finished stages are skipped.
+
+**No database.** There is one user and one job at a time, so each video is a folder of JSON files,
+written atomically. Only the worker changes them; the API leaves request files for it. All access
+goes through [`storage.py`](backend/clipmint/storage.py), the place to change if search or several
+workers are ever needed.
+
+**Fixed crops instead of tracking.** With a prominent face, each scene is cropped around it, and
+the crop only moves within a scene if the face leaves its center for a second. Otherwise
+(slides, screens, games) the whole frame is shown over a blurred background. The choice is
+automatic and can be changed for each clip.
+
+## Performance
+
+Measured on a Ryzen 5 7520U (4 cores, 6.5 GB of RAM, no dedicated GPU):
+
+| Stage | Result |
+|---|---|
+| Transcription, Whisper `small` int8 | about 4x faster than real time |
+| Selection, `qwen3.5:4b` | about 90 s per 5-minute window |
+
+Selection leaves very little free memory at this size, so close other programs first. Smaller
+models can be set in [`config.py`](backend/clipmint/config.py). To measure your machine, run
+`uv run python scripts/benchmark.py VIDEO` in `backend/`.
+
+## Development
+
+In `backend/`:
+
+```sh
+uv run pytest                                   # includes real ffmpeg renders, with fake AI models
+uv run ruff check . && uv run mypy clipmint     # style and strict typing
+```
+
+For the interface with hot reload, keep the server running and run `npm run dev` in `frontend/`.
+
+## Limitations
+
+- When someone moves across the frame, the crop jumps instead of panning smoothly.
+- YouTube may ask for a login before allowing a download. Import the file instead, or start the app
+  with `CLIPMINT_COOKIES_FROM_BROWSER=firefox uv run clipmint serve`. This uses your logged-in session, so use it
+  sparingly: YouTube may restrict accounts that download a lot.
+- When other downloads fail, update with `cd backend && uv sync --upgrade-package yt-dlp`.
+- Captions and trimming clips by hand are not available yet.
