@@ -1,0 +1,114 @@
+"""Integration tests: real ffmpeg on a generated video, with fake AI models."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from clipmint.errors import PipelineError
+from clipmint.models import Clip, Layout, Method, Sentence, Stage, Transcript, Word
+from clipmint.pipeline import ingest, runner
+from clipmint.storage import VideoFolder, VideoStore
+
+
+def make_video(path: Path, seconds: int, *, audio: bool = True) -> None:
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i"]
+    command += [f"testsrc2=size=320x180:rate=10:duration={seconds}"]
+    if audio:
+        command += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"]
+    subprocess.run([*command, "-c:v", "libx264", "-preset", "ultrafast", str(path)], check=True)
+
+
+@pytest.fixture(scope="module")
+def video(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("video") / "sample.mp4"
+    make_video(path, 40)
+    return path
+
+
+@pytest.fixture
+def folder(tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch) -> VideoFolder:
+    store = VideoStore(tmp_path / "data")
+    folder = store.new_folder()
+    (folder.path / "source.mp4").symlink_to(video)
+    store.enqueue(folder, "Sample")
+
+    words = [Word(start=i / 2, end=(i + 1) / 2, text=" a") for i in range(80)]
+    transcript = Transcript(
+        language="pt", sentences=[Sentence(start=0, end=40, text="a")], words=words
+    )
+    clip = Clip(index=1, start=5, end=35, title="Teste", score=90, method=Method.SPEECH)
+    monkeypatch.setattr(runner.transcribe, "transcribe", lambda *_: transcript)
+    monkeypatch.setattr(runner.highlights, "select_from_speech", lambda *_: [clip])
+    return folder
+
+
+def probe_streams(path: Path) -> dict[str, dict[str, object]]:
+    command = ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)]
+    output = subprocess.run(command, capture_output=True, check=True).stdout
+    return {stream["codec_type"]: stream for stream in json.loads(output)["streams"]}
+
+
+def test_pipeline_renders_vertical_clips_and_resumes(
+    folder: VideoFolder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stages: list[Stage] = []
+    runner.process(folder, lambda stage, _: stages.append(stage))
+
+    assert list(dict.fromkeys(stages)) == list(Stage)
+    [clip] = folder.read_clips()
+    assert clip.layout is Layout.FIT  # The test pattern has no faces.
+    streams = probe_streams(folder.clip_path(1))
+    assert (streams["video"]["width"], streams["video"]["height"]) == (1080, 1920)
+    assert float(str(streams["video"]["duration"])) == pytest.approx(30, abs=0.2)
+    assert float(str(streams["audio"]["duration"])) == pytest.approx(30, abs=0.2)
+
+    # Running again must reuse everything instead of repeating the work.
+    def fail(*_: object) -> None:
+        raise AssertionError("stage was repeated")
+
+    monkeypatch.setattr(runner.transcribe, "transcribe", fail)
+    monkeypatch.setattr(runner.render, "render_clip", fail)
+    runner.process(folder, lambda *_: None)
+
+
+def test_user_can_change_the_layout(folder: VideoFolder) -> None:
+    runner.process(folder, lambda *_: None)
+
+    runner.change_layout(folder, 1, Layout.FACE)
+
+    assert folder.read_clips()[0].layout is Layout.FACE
+    video = probe_streams(folder.clip_path(1))["video"]
+    assert (video["width"], video["height"]) == (1080, 1920)
+
+
+def test_audio_peaks_are_used_when_the_llm_finds_nothing(
+    folder: VideoFolder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner.highlights, "select_from_speech", lambda *_: [])
+
+    runner.process(folder, lambda *_: None)
+
+    assert folder.read_clips()[0].method is Method.AUDIO
+
+
+@pytest.mark.parametrize(
+    ("seconds", "audio", "message"), [(10, True, "30 segundos"), (31, False, "áudio")]
+)
+def test_unusable_videos_are_rejected(
+    tmp_path: Path, seconds: int, audio: bool, message: str
+) -> None:
+    path = tmp_path / "bad.mp4"
+    make_video(path, seconds, audio=audio)
+
+    with pytest.raises(PipelineError, match=message):
+        ingest.check_source(path)
+
+
+def test_non_video_file_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "notes.mp4"
+    path.write_text("not a video")
+
+    with pytest.raises(PipelineError, match="válido"):
+        ingest.check_source(path)
