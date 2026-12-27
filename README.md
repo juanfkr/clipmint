@@ -8,11 +8,9 @@ API and no GPU required.
 flowchart LR
     A[File or URL] --> B[Audio<br/>ffmpeg]
     B --> C[Transcript<br/>faster-whisper]
-    C -->|enough speech| D[LLM picks sentences<br/>Ollama]
-    C -->|little speech| E[Loudness peaks<br/>NumPy]
-    D --> F[Framing<br/>YuNet faces + scene cuts]
-    E --> F
-    F --> G[Vertical clips<br/>ffmpeg]
+    C --> D[LLM picks sentences<br/>Ollama]
+    D --> E[Framing<br/>YuNet faces + scene cuts]
+    E --> F[Vertical clips<br/>ffmpeg]
 ```
 
 ## Getting started
@@ -40,7 +38,10 @@ restarts. Only import videos that you own or may reuse.
 **The LLM points, the code measures.** A 4B model judges text well but is unreliable with numbers.
 It receives numbered sentences and answers with sentence IDs, constrained by a JSON schema. The
 code turns IDs into times, enforces 30-90 seconds at sentence boundaries and removes overlaps.
-Invalid answers are retried, and if none is usable the loudness peaks take over.
+Invalid answers are retried, and if none is usable the video fails with a clear message.
+
+**Only speech produces clips.** The LLM only reads text, so videos with fewer than 40 words per
+minute are rejected after the transcription.
 
 **One heavy model at a time.** The target machine has 6.5 GB of RAM. Whisper runs in a process that
 exits when done, which is the only dependable way to return its memory, and the LLM is unloaded

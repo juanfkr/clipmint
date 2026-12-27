@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from clipmint.main import app, get_store
-from clipmint.models import Clip, Layout, Method, State
+from clipmint.models import Clip, Layout, State
 from clipmint.storage import VideoFolder, VideoStore
 
 
@@ -29,9 +29,7 @@ def finished(store: VideoStore) -> VideoFolder:
     status = folder.read_status()
     status.state = State.DONE
     folder.write_status(status)
-    clip = Clip(
-        index=1, start=0, end=30, title="O quê? É/isso", score=9, method=Method.SPEECH, layout="fit"
-    )
+    clip = Clip(index=1, start=0, end=30, title="O quê? É/isso", score=9, layout="fit")
     folder.write_clips([clip])
     folder.clips_dir.mkdir()
     folder.clip_path(1).write_bytes(b"0123456789")

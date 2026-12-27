@@ -9,7 +9,6 @@ export interface Clip {
   title: string;
   reason: string;
   score: number;
-  method: "speech" | "audio";
   /** Null until the clip is rendered. */
   layout: Layout | null;
 }

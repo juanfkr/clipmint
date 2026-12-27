@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from clipmint import config
 from clipmint.errors import PipelineError
 from clipmint.media import ProgressCallback
-from clipmint.models import Clip, Method, Sentence, Transcript
+from clipmint.models import Clip, Sentence, Transcript
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,6 @@ def to_clip(pick: Pick, sentences: Sequence[Sentence], window: range) -> Clip | 
         title=pick.title.strip(),
         reason=pick.reason.strip(),
         score=pick.score,
-        method=Method.SPEECH,
     )
 
 

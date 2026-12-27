@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from clipmint.models import Clip, Layout, Method, State
+from clipmint.models import Clip, Layout, State
 from clipmint.storage import VideoNotFoundError, VideoStore, _reserve_folder, write_atomic
 
 
@@ -59,7 +59,7 @@ def test_get_rejects_unknown_ids(store: VideoStore, video_id: str) -> None:
 
 def test_clips_round_trip(store: VideoStore) -> None:
     folder = store.new_folder("Video")
-    clip = Clip(index=1, start=0, end=42, title="Olá", score=80, method=Method.SPEECH)
+    clip = Clip(index=1, start=0, end=42, title="Olá", score=80)
 
     assert folder.read_clips() == []
     folder.write_clips([clip])

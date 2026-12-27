@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from clipmint.media import MediaInfo
-from clipmint.models import Clip, Layout, Method
+from clipmint.models import Clip, Layout
 from clipmint.pipeline.reframe import (
     Crop,
     FaceSample,
@@ -65,7 +65,7 @@ def test_rare_faces_are_not_prominent() -> None:
 
 def test_vertical_sources_always_use_fit() -> None:
     info = MediaInfo(duration=60, width=1080, height=1920, has_audio=True)
-    clip = Clip(index=1, start=0, end=30, title="t", score=1, method=Method.SPEECH)
+    clip = Clip(index=1, start=0, end=30, title="t", score=1)
 
     framing = plan_framing(Path("unused.mp4"), info, clip, Layout.FACE)
 

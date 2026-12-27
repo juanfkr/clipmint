@@ -1,15 +1,12 @@
 """Run the pipeline stages in order, skipping those already done."""
 
-import logging
 from collections.abc import Callable
 
 from clipmint.errors import PipelineError
 from clipmint.media import MediaInfo, ProgressCallback
 from clipmint.models import Clip, Layout, Stage
-from clipmint.pipeline import audio_peaks, highlights, ingest, reframe, render, transcribe
+from clipmint.pipeline import highlights, ingest, reframe, render, transcribe
 from clipmint.storage import VideoFolder
-
-logger = logging.getLogger(__name__)
 
 type StageCallback = Callable[[Stage, float], None]
 
@@ -76,14 +73,11 @@ def _download(folder: VideoFolder, on_progress: ProgressCallback) -> None:
 
 
 def _select(folder: VideoFolder, info: MediaInfo, on_progress: ProgressCallback) -> list[Clip]:
-    """Select from speech when possible, and from loudness otherwise."""
+    """Select from speech, rejecting videos that have too little of it."""
     transcript = folder.read_transcript()
-    clips: list[Clip] = []
-    if highlights.has_enough_speech(transcript, info.duration):
-        clips = highlights.select_from_speech(transcript, on_progress)
-    if not clips:
-        logger.info("Selecting clips of %s from audio peaks", folder.id)
-        clips = audio_peaks.select_from_audio(audio_peaks.read_levels(folder.audio_path))
+    if not highlights.has_enough_speech(transcript, info.duration):
+        raise PipelineError("O vídeo tem pouca fala, que é necessária para escolher os trechos.")
+    clips = highlights.select_from_speech(transcript, on_progress)
     if not clips:
         raise PipelineError("Nenhum trecho adequado foi encontrado.")
     return clips

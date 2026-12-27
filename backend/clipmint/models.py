@@ -32,13 +32,6 @@ class Layout(StrEnum):
     FIT = "fit"
 
 
-class Method(StrEnum):
-    """What a clip was selected from."""
-
-    SPEECH = "speech"
-    AUDIO = "audio"
-
-
 class Sentence(BaseModel):
     """A transcribed sentence, with times in seconds."""
 
@@ -72,7 +65,6 @@ class Clip(BaseModel):
     title: str
     reason: str = ""
     score: int = Field(ge=0, le=100)
-    method: Method
     layout: Layout | None = None
     """Layout used in the rendered file; None until the clip is rendered."""
 

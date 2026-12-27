@@ -31,7 +31,7 @@ LLM_ATTEMPTS = 2
 WINDOW_SECONDS = 300.0
 WINDOW_OVERLAP_SECONDS = 60.0
 CLIPS_PER_WINDOW = 3
-# Below this rate the video is treated as having too little speech for the LLM.
+# Videos below this rate have too little speech for the LLM and are rejected.
 MIN_WORDS_PER_MINUTE = 40.0
 
 # Output video

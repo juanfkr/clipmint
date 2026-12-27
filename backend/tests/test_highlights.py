@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from clipmint.errors import PipelineError
-from clipmint.models import Clip, Method, Sentence, Transcript, Word
+from clipmint.models import Clip, Sentence, Transcript, Word
 from clipmint.pipeline import highlights
 from clipmint.pipeline.highlights import Pick, keep_best, split_windows, to_clip
 
@@ -18,7 +18,7 @@ def make_pick(start_id: int, end_id: int) -> Pick:
 
 
 def make_clip(start: float, end: float, score: int) -> Clip:
-    return Clip(index=1, start=start, end=end, title="t", score=score, method=Method.SPEECH)
+    return Clip(index=1, start=start, end=end, title="t", score=score)
 
 
 def test_valid_pick_keeps_its_sentences() -> None:
