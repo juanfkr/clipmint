@@ -1,4 +1,4 @@
-export type Layout = "face" | "fit";
+export type Layout = "face" | "fit" | "split";
 export type State = "queued" | "running" | "done" | "failed";
 export type Stage = "import" | "audio" | "transcribe" | "select" | "render";
 
@@ -9,8 +9,27 @@ export interface Clip {
   title: string;
   reason: string;
   score: number;
-  /** Null until the clip is rendered. */
+  /** Null until the clip is rendered; "mixed" when it varies between scenes. */
+  layout: Layout | "mixed" | null;
+  /** Null when each scene gets the layout that suits it. */
+  chosen_layout: Layout | null;
+  cut_pauses: boolean;
+  /** Seconds in the rendered file, after cutting pauses. */
+  length: number | null;
+  revision: number;
+}
+
+export interface ClipEdit {
+  start: number;
+  end: number;
   layout: Layout | null;
+  cut_pauses: boolean;
+}
+
+export interface Sentence {
+  start: number;
+  end: number;
+  text: string;
 }
 
 export interface Video {
@@ -23,7 +42,7 @@ export interface Video {
     error: string | null;
   };
   clips: Clip[];
-  pending_layouts: Record<string, Layout>;
+  pending_edits: Record<string, ClipEdit>;
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -51,8 +70,10 @@ export const importUrl = (url: string, terms: string) =>
 
 export const retry = (id: string) => request<void>(`/videos/${id}/retry`, { method: "POST" });
 
-export const changeLayout = (id: string, index: number, layout: Layout) =>
-  request<void>(`/videos/${id}/clips/${index}/layout`, json("PUT", { layout }));
+export const listSentences = (id: string) => request<Sentence[]>(`/videos/${id}/sentences`);
+
+export const editClip = (id: string, index: number, edit: ClipEdit) =>
+  request<void>(`/videos/${id}/clips/${index}`, json("PUT", edit));
 
 /** Upload a file; uses XMLHttpRequest because fetch does not report upload progress. */
 export function upload(
@@ -74,6 +95,6 @@ export function upload(
   });
 }
 
-/** The layout in the URL makes the browser load the new file after a change. */
+/** The revision in the URL makes the browser load the new file after a change. */
 export const clipUrl = (id: string, clip: Clip) =>
-  `/api/videos/${id}/clips/${clip.index}/file?layout=${clip.layout}`;
+  `/api/videos/${id}/clips/${clip.index}/file?revision=${clip.revision}`;

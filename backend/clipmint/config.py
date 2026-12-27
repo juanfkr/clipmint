@@ -16,6 +16,9 @@ PORT = 8000
 MIN_CLIP_SECONDS = 30.0
 MAX_CLIP_SECONDS = 90.0
 MAX_CLIPS = 8
+# Limits when the user sets the times by hand. Shorts accept up to 3 minutes.
+MIN_EDIT_SECONDS = 3.0
+MAX_EDIT_SECONDS = 180.0
 
 # Transcription
 WHISPER_MODEL = "small"
@@ -37,6 +40,7 @@ MIN_WORDS_PER_MINUTE = 40.0
 # Output video
 OUTPUT_WIDTH = 1080
 OUTPUT_HEIGHT = 1920
+CAMERA_PANEL_HEIGHT = 768
 MAX_DOWNLOAD_HEIGHT = 1080
 
 # Name of a browser (such as "firefox") whose cookies are used for downloads. YouTube

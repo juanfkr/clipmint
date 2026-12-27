@@ -30,10 +30,10 @@ misspells can be listed in the interface, or with `--terms "evals, a16z"`. List 
 really said in the video.
 
 The Whisper and face detection models are downloaded on first use. Videos and clips are kept in
-`data/`, in folders such as `2026-12-22_13h41_Video_title`, so sorting by name also sorts by date.
-To delete a video, delete its folder. Links are downloaded in `.data-imports/` and only move to
-`data/` when complete. Failed downloads stay listed, so that you can retry them, until the app
-restarts. Only import videos that you own or may reuse.
+`data/`, in folders such as `2026-12-22_13h41_Video_title`, so sorting by name also sorts by date. To
+delete a video, delete its folder. Links are downloaded in `.data-imports/` and only move to `data/`
+when complete. Failed downloads stay listed, so that you can retry them, until the app restarts.
+Only import videos that you own or may reuse.
 
 ## How it works
 
@@ -57,10 +57,21 @@ written atomically. Only the worker changes them; the API leaves request files f
 goes through [`storage.py`](backend/clipmint/storage.py), the place to change if search or several
 workers are ever needed.
 
-**Fixed crops instead of tracking.** With a prominent face, each scene is cropped around it, and
-the crop only moves within a scene if the face leaves its center for a second. Otherwise
-(slides, screens, games) the whole frame is shown over a blurred background. The choice is
-automatic and can be changed for each clip.
+**Each scene gets the layout that suits it.** Long videos often alternate between someone talking,
+gameplay and slides, so one layout per clip is not enough. A prominent face fills the frame, a webcam
+over moving content goes above that content, and the rest is shown whole over a blurred background.
+Slides and screens, recognised by their plain background, are always shown whole, because a crop
+would cut the text.
+
+**Fixed crops instead of tracking.** The crop only moves within a scene if the face leaves its
+center for a second.
+
+**Pauses are measured, not guessed.** Silences of 0.6 s or more, compared with the volume of the
+speech in the clip, are shortened to 0.3 s. Word times from Whisper are too rough for that. A clip
+with music or game sound in the background has no silence, so nothing is cut from it.
+
+**Every clip can be adjusted.** The interface changes where a clip starts and ends, its layout and
+whether pauses are cut, and renders only that clip again.
 
 ## Performance
 
@@ -93,4 +104,4 @@ For the interface with hot reload, keep the server running and run `npm run dev`
   with `CLIPMINT_COOKIES_FROM_BROWSER=firefox uv run clipmint serve`. This uses your logged-in session, so use it
   sparingly: YouTube may restrict accounts that download a lot.
 - When other downloads fail, update with `cd backend && uv sync --upgrade-package yt-dlp`.
-- Captions and trimming clips by hand are not available yet.
+- Captions are not available yet.

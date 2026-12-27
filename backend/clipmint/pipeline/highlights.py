@@ -142,6 +142,7 @@ def to_clip(pick: Pick, sentences: Sequence[Sentence], window: range) -> Clip | 
         title=pick.title.strip(),
         reason=pick.reason.strip(),
         score=pick.score,
+        cut_pauses=True,
     )
 
 

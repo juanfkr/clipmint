@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from clipmint.models import Clip, Layout, State
+from clipmint.models import Clip, ClipEdit, State
 from clipmint.storage import VideoNotFoundError, VideoStore, _reserve_folder, write_atomic
 
 
@@ -67,16 +67,17 @@ def test_clips_round_trip(store: VideoStore) -> None:
     assert folder.read_clips() == [clip]
 
 
-def test_newer_layout_request_survives_clearing_an_older_one(store: VideoStore) -> None:
+def test_newer_edit_survives_clearing_an_older_one(store: VideoStore) -> None:
     folder = store.new_folder("Video")
-    folder.request_layout(1, Layout.FACE)
-    folder.request_layout(1, Layout.FIT)
+    older, newer = ClipEdit(start=0, end=30), ClipEdit(start=0, end=40)
+    folder.request_edit(1, older)
+    folder.request_edit(1, newer)
 
-    folder.clear_layout_request(1, handled=Layout.FACE)
-    assert folder.layout_requests() == {1: Layout.FIT}
+    folder.clear_edit_request(1, handled=older)
+    assert folder.edit_requests() == {1: newer}
 
-    folder.clear_layout_request(1, handled=Layout.FIT)
-    assert folder.layout_requests() == {}
+    folder.clear_edit_request(1, handled=newer)
+    assert folder.edit_requests() == {}
 
 
 def test_retry_request_is_consumed_once(store: VideoStore) -> None:

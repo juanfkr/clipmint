@@ -28,7 +28,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter
 
-from clipmint.models import Clip, Layout, State, Transcript, VideoStatus
+from clipmint.models import Clip, ClipEdit, State, Transcript, VideoStatus
 
 # Linux allows 255 bytes per name, and a character takes up to 4.
 _MAX_TITLE_LENGTH = 55
@@ -158,21 +158,21 @@ class VideoFolder:
         path.unlink()
         return True
 
-    def request_layout(self, index: int, layout: Layout) -> None:
-        """Ask the worker to render a clip again with another layout."""
-        self._write_request(f"layout-{index:02d}", layout.value)
+    def request_edit(self, index: int, edit: ClipEdit) -> None:
+        """Ask the worker to render a clip again with other settings."""
+        self._write_request(f"clip-{index:02d}", edit.model_dump_json())
 
-    def layout_requests(self) -> dict[int, Layout]:
-        """Return the pending layout changes, keyed by clip index."""
+    def edit_requests(self) -> dict[int, ClipEdit]:
+        """Return the pending edits, keyed by clip index."""
         return {
-            int(path.name.removeprefix("layout-")): Layout(path.read_text())
-            for path in sorted(self.requests_dir.glob("layout-*"))
+            int(path.name.removeprefix("clip-")): ClipEdit.model_validate_json(path.read_bytes())
+            for path in sorted(self.requests_dir.glob("clip-*"))
         }
 
-    def clear_layout_request(self, index: int, handled: Layout) -> None:
-        """Remove a handled layout request, unless the user has changed it since."""
-        if self.layout_requests().get(index) == handled:
-            (self.requests_dir / f"layout-{index:02d}").unlink()
+    def clear_edit_request(self, index: int, handled: ClipEdit) -> None:
+        """Remove a handled edit, unless the user has changed it since."""
+        if self.edit_requests().get(index) == handled:
+            (self.requests_dir / f"clip-{index:02d}").unlink()
 
     def _write_request(self, name: str, content: str) -> None:
         self.requests_dir.mkdir(exist_ok=True)

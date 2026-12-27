@@ -144,7 +144,7 @@ export function App() {
       )}
       {videos?.length === 0 && <p className="muted">Nenhum vídeo ainda.</p>}
 
-      {videos?.map(({ status, clips, pending_layouts }) => (
+      {videos?.map(({ status, clips, pending_edits }) => (
         <section key={status.id} className="video">
           <h2>{status.title}</h2>
           <div className="status">
@@ -165,7 +165,7 @@ export function App() {
                 key={clip.index}
                 videoId={status.id}
                 clip={clip}
-                pendingLayout={pending_layouts[clip.index]}
+                pendingEdit={pending_edits[clip.index]}
                 onChange={() => void refresh()}
                 onError={showError}
               />

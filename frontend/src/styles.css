@@ -171,9 +171,38 @@ progress {
   margin-top: auto;
 }
 
-.actions label {
+.editor {
   display: grid;
-  flex: 1;
+  gap: 0.6rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.editor label {
+  display: grid;
+  gap: 0.2rem;
   font-size: 0.8rem;
   color: var(--muted);
+}
+
+.editor select,
+.editor input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+
+.editor .check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.editor p {
+  margin: 0;
+}
+
+.times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
 }

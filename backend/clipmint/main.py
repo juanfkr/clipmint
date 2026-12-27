@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from clipmint import config
-from clipmint.models import Clip, Layout, State, VideoStatus
+from clipmint.models import Clip, ClipEdit, Sentence, State, VideoStatus
 from clipmint.pipeline.ingest import is_supported_url
 from clipmint.storage import VideoFolder, VideoNotFoundError, VideoStore
 
@@ -35,18 +35,12 @@ class UrlImport(BaseModel):
     terms: str = ""
 
 
-class LayoutChange(BaseModel):
-    """Request to render a clip with another layout."""
-
-    layout: Layout
-
-
 class VideoView(BaseModel):
     """A video as shown in the interface."""
 
     status: VideoStatus
     clips: list[Clip]
-    pending_layouts: dict[int, Layout]
+    pending_edits: dict[int, ClipEdit]
 
 
 async def _keep_worker_running() -> None:
@@ -102,7 +96,7 @@ def _view(folder: VideoFolder) -> VideoView:
     return VideoView(
         status=folder.read_status(),
         clips=folder.read_clips(),
-        pending_layouts=folder.layout_requests(),
+        pending_edits=folder.edit_requests(),
     )
 
 
@@ -163,12 +157,20 @@ def retry(folder: Folder) -> None:
     folder.request_retry()
 
 
-@app.put("/api/videos/{video_id}/clips/{index}/layout", status_code=status.HTTP_202_ACCEPTED)
-def change_layout(index: int, body: LayoutChange, folder: Folder) -> None:
-    """Queue a new render of a clip with another layout."""
+@app.get("/api/videos/{video_id}/sentences")
+def list_sentences(folder: Folder) -> list[Sentence]:
+    """List what is said in the video, to help choosing where a clip starts and ends."""
+    if not folder.transcript_path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "O vídeo ainda não foi transcrito.")
+    return folder.read_transcript().sentences
+
+
+@app.put("/api/videos/{video_id}/clips/{index}", status_code=status.HTTP_202_ACCEPTED)
+def edit_clip(index: int, body: ClipEdit, folder: Folder) -> None:
+    """Queue a new render of a clip with other times, layout or pauses."""
     if all(clip.index != index for clip in folder.read_clips()):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Clip não encontrado.")
-    folder.request_layout(index, body.layout)
+    folder.request_edit(index, body)
 
 
 @app.get("/api/videos/{video_id}/clips/{index}/file")

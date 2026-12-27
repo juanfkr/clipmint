@@ -2,10 +2,11 @@
 
 from collections.abc import Callable
 
+from clipmint import config
 from clipmint.errors import PipelineError
 from clipmint.media import MediaInfo, ProgressCallback
-from clipmint.models import Clip, Layout, Stage
-from clipmint.pipeline import highlights, ingest, reframe, render, transcribe
+from clipmint.models import Clip, ClipEdit, Stage
+from clipmint.pipeline import highlights, ingest, pauses, reframe, render, transcribe
 from clipmint.storage import VideoFolder
 
 type StageCallback = Callable[[Stage, float], None]
@@ -51,16 +52,26 @@ def process(folder: VideoFolder, on_progress: StageCallback) -> None:
     clips = folder.read_clips()
     for position, clip in enumerate(clips):
         if clip.layout is None or not folder.clip_path(clip.index).exists():
-            _render(folder, info, clip, None, _part(progress, position, len(clips)))
+            _render(folder, info, clip, _part(progress, position, len(clips)))
 
 
-def change_layout(folder: VideoFolder, index: int, layout: Layout) -> None:
-    """Render an existing clip again with the layout chosen by the user."""
+def edit_clip(folder: VideoFolder, index: int, edit: ClipEdit) -> None:
+    """Render an existing clip again with the settings chosen by the user."""
     source = folder.source_path
     clip = next((c for c in folder.read_clips() if c.index == index), None)
     if source is None or clip is None:
         raise PipelineError("O clip não foi encontrado.")
-    _render(folder, ingest.check_source(source), clip, layout, lambda _: None)
+    info = ingest.check_source(source)
+    end = min(edit.end, info.duration)
+    if end - edit.start < config.MIN_EDIT_SECONDS:
+        raise PipelineError("O trecho escolhido passa do fim do vídeo.")
+    changes = {
+        "start": edit.start,
+        "end": end,
+        "chosen_layout": edit.layout,
+        "cut_pauses": edit.cut_pauses,
+    }
+    _render(folder, info, clip.model_copy(update=changes), lambda _: None)
 
 
 def _download(folder: VideoFolder, on_progress: ProgressCallback) -> None:
@@ -85,23 +96,22 @@ def _select(folder: VideoFolder, info: MediaInfo, on_progress: ProgressCallback)
 
 
 def _render(
-    folder: VideoFolder,
-    info: MediaInfo,
-    clip: Clip,
-    layout: Layout | None,
-    on_progress: ProgressCallback,
+    folder: VideoFolder, info: MediaInfo, clip: Clip, on_progress: ProgressCallback
 ) -> None:
-    """Render one clip and record the layout it ended up with."""
+    """Render one clip and record its settings and what they resulted in."""
     source = folder.source_path
     assert source is not None
-    framing = reframe.plan_framing(source, info, clip, layout)
-    render.render_clip(source, clip, framing, folder.clip_path(clip.index), on_progress)
-    folder.write_clips(
-        [
-            c.model_copy(update={"layout": framing.layout}) if c.index == clip.index else c
-            for c in folder.read_clips()
-        ]
+    framing = reframe.plan_framing(source, info, clip)
+    kept = pauses.plan_kept(folder.audio_path, clip) if clip.cut_pauses else []
+    render.render_clip(source, clip, framing, kept, folder.clip_path(clip.index), on_progress)
+    rendered = clip.model_copy(
+        update={
+            "layout": framing.layout,
+            "length": round(sum(part.duration for part in kept) or clip.duration, 2),
+            "revision": clip.revision + 1,
+        }
     )
+    folder.write_clips([rendered if c.index == clip.index else c for c in folder.read_clips()])
 
 
 def _part(on_progress: ProgressCallback, position: int, total: int) -> ProgressCallback:
