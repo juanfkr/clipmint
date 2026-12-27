@@ -5,6 +5,7 @@ import pytest
 from clipmint import worker
 from clipmint.errors import PipelineError
 from clipmint.models import Layout, Stage, State
+from clipmint.pipeline import ingest
 from clipmint.storage import VideoFolder, VideoStore
 
 
@@ -15,7 +16,7 @@ def store(tmp_path: Path) -> VideoStore:
 
 @pytest.fixture
 def folder(store: VideoStore) -> VideoFolder:
-    folder = store.new_folder()
+    folder = store.new_folder("Video")
     store.enqueue(folder, "Video")
     return folder
 
@@ -93,3 +94,30 @@ def test_layout_request_is_applied_once(
     worker.run_once(store)
 
     assert applied == [(2, Layout.FACE)]
+
+
+def test_link_reaches_the_data_directory_only_after_the_download(
+    store: VideoStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = store.new_import()
+    store.enqueue(folder, "https://example.com/v", source_url="https://example.com/v")
+    monkeypatch.setattr(ingest, "download", fail_with(PipelineError("pediu login")))
+    worker.run_once(store)
+
+    assert list(store.root.iterdir()) == []
+    assert store.get(folder.id).read_status().error == "pediu login"
+
+    def download(_url: str, path: Path, _progress: object) -> str:
+        (path / "source.mp4").write_bytes(b"video")
+        return "Meu vídeo"
+
+    monkeypatch.setattr(ingest, "download", download)
+    monkeypatch.setattr(ingest, "check_source", fail_with(PipelineError("curto")))
+    folder.request_retry()
+    worker.run_once(store)
+
+    [published] = store.folders()
+    assert published.path.parent == store.root
+    assert published.path.name.endswith("_Meu_vídeo")
+    assert published.source_path is not None
+    assert published.read_status().error == "curto"

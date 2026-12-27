@@ -31,6 +31,7 @@ def process(folder: VideoFolder, on_progress: StageCallback) -> None:
     progress = report(Stage.IMPORT)
     if folder.source_path is None:
         _download(folder, progress)
+    folder.publish()
     source = folder.source_path
     if source is None:
         raise PipelineError("O vídeo original não foi encontrado.")

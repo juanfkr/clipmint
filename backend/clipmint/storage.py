@@ -2,7 +2,7 @@
 
 Layout of a video folder::
 
-    data/<video_id>/
+    data/<YYYY-MM-DD>_<HHhMM>_<video_title>/
         source.<ext>       original video
         status.json        VideoStatus
         audio.wav          16 kHz mono audio
@@ -13,10 +13,15 @@ Layout of a video folder::
 
 After a video is created, only the worker writes its JSON files. The API leaves
 requests instead, so the two processes never overwrite each other.
+
+Videos imported from the web start in ``.data-imports/``, next to the data directory,
+and only move into it once downloaded. Failed downloads therefore never reach it.
 """
 
+import contextlib
 import os
 import re
+import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,12 +30,15 @@ from pydantic import BaseModel, TypeAdapter
 
 from clipmint.models import Clip, Layout, State, Transcript, VideoStatus
 
-_ID_PATTERN = re.compile(r"[0-9a-f]{12}")
+# Linux allows 255 bytes per name, and a character takes up to 4.
+_MAX_TITLE_LENGTH = 55
+# Files saved by YTSave carry the site, the video ID, a counter and the resolution.
+_YTSAVE_NAME = re.compile(r"YTSave\.to_YouTube_Media_.{11}_(.+)_\d+_\d+p")
 _CLIPS = TypeAdapter(list[Clip])
 
 
 class VideoNotFoundError(LookupError):
-    """Raised when a video ID is malformed or has no folder."""
+    """Raised when no video has the given ID."""
 
 
 def write_atomic(path: Path, content: bytes) -> None:
@@ -46,11 +54,40 @@ def write_atomic(path: Path, content: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _folder_name(title: str, created_at: datetime) -> str:
+    """Build a readable name without spaces that sorts by date, in local time."""
+    if match := _YTSAVE_NAME.fullmatch(title):
+        title = match[1].replace("-", " ")
+    title = " ".join(re.sub(r"[^\w\-]|_", " ", title).split())
+    if len(title) > _MAX_TITLE_LENGTH:
+        # Drop the word cut in half, unless there is only one.
+        title = title[: _MAX_TITLE_LENGTH + 1].rpartition(" ")[0] or title[:_MAX_TITLE_LENGTH]
+    title = title.strip(" -").replace(" ", "_") or "Vídeo"
+    return f"{created_at.astimezone():%Y-%m-%d_%Hh%M}_{title}"
+
+
+def _reserve_folder(root: Path, title: str, created_at: datetime) -> Path:
+    """Create an empty folder for a video, numbering it if the name is in use."""
+    name = _folder_name(title, created_at)
+    path, copy = root / name, 1
+    while True:
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            copy += 1
+            path = root / f"{name}_{copy}"
+
+
 class VideoFolder:
     """Typed access to the files of one video."""
 
-    def __init__(self, path: Path) -> None:
-        """Wrap an existing video folder."""
+    def __init__(self, path: Path, library: Path | None = None) -> None:
+        """Wrap an existing folder; ``library`` is where an import goes once downloaded."""
+        self.library = library
+        self._set_path(path)
+
+    def _set_path(self, path: Path) -> None:
         self.path = path
         self.status_path = path / "status.json"
         self.audio_path = path / "audio.wav"
@@ -61,8 +98,18 @@ class VideoFolder:
 
     @property
     def id(self) -> str:
-        """Identifier of the video, which is also the folder name."""
-        return self.path.name
+        """Identifier of the video, which stays the same if the folder is renamed."""
+        return self.read_status().id
+
+    def publish(self) -> None:
+        """Move a downloaded import into the data directory, named after its date and title."""
+        if self.library is None:
+            return
+        status = self.read_status()
+        target = _reserve_folder(self.library, status.title, status.created_at)
+        self.path.rename(target)  # Atomically replaces the empty folder.
+        self.library = None
+        self._set_path(target)
 
     @property
     def source_path(self) -> Path | None:
@@ -142,19 +189,31 @@ class VideoStore:
     def __init__(self, root: Path) -> None:
         """Use ``root`` as the data directory, creating it if needed."""
         self.root = root
+        # A sibling is on the same disk, so a finished download moves in one step.
+        self.imports = root.with_name(f".{root.name}-imports")
         root.mkdir(parents=True, exist_ok=True)
 
-    def new_folder(self) -> VideoFolder:
+    def new_folder(self, title: str) -> VideoFolder:
         """Create an empty folder; it stays invisible until it has a status."""
-        path = self.root / uuid.uuid4().hex[:12]
-        path.mkdir()
-        return VideoFolder(path)
+        return VideoFolder(_reserve_folder(self.root, title, datetime.now(UTC)))
+
+    def new_import(self) -> VideoFolder:
+        """Create an empty folder for a download, outside the data directory."""
+        path = self.imports / uuid.uuid4().hex[:12]
+        path.mkdir(parents=True)
+        return VideoFolder(path, library=self.root)
+
+    def discard_failed_imports(self) -> None:
+        """Delete the downloads that failed."""
+        for folder in self.folders():
+            if folder.library is not None and folder.read_status().state is State.FAILED:
+                shutil.rmtree(folder.path)
 
     def enqueue(self, folder: VideoFolder, title: str, source_url: str | None = None) -> None:
         """Write the first status of a video, which makes it visible to the worker."""
         folder.write_status(
             VideoStatus(
-                id=folder.id,
+                id=uuid.uuid4().hex[:12],
                 title=title,
                 source_url=source_url,
                 created_at=datetime.now(UTC),
@@ -165,18 +224,28 @@ class VideoStore:
         """Return the folder of a video.
 
         Raises:
-            VideoNotFoundError: If the ID is malformed or unknown.
+            VideoNotFoundError: If the ID is unknown.
         """
-        folder = VideoFolder(self.root / video_id)
-        if not _ID_PATTERN.fullmatch(video_id) or not folder.status_path.exists():
-            raise VideoNotFoundError(video_id)
-        return folder
+        for folder, status in self._entries():
+            if status.id == video_id:
+                return folder
+        raise VideoNotFoundError(video_id)
 
     def folders(self) -> list[VideoFolder]:
         """Return every video, oldest first."""
-        found = [VideoFolder(p.parent) for p in self.root.glob("*/status.json")]
-        return sorted(found, key=lambda folder: folder.read_status().created_at)
+        entries = sorted(self._entries(), key=lambda entry: entry[1].created_at)
+        return [folder for folder, _ in entries]
 
     def next_queued(self) -> VideoFolder | None:
         """Return the oldest queued video, if any."""
         return next((f for f in self.folders() if f.read_status().state is State.QUEUED), None)
+
+    def _entries(self) -> list[tuple[VideoFolder, VideoStatus]]:
+        # Imports come first: one that moves during the listing is still found in the root.
+        found = [VideoFolder(p.parent, self.root) for p in self.imports.glob("*/status.json")]
+        found += [VideoFolder(p.parent) for p in self.root.glob("*/status.json")]
+        entries = []
+        for folder in found:
+            with contextlib.suppress(FileNotFoundError):  # Moved or deleted meanwhile.
+                entries.append((folder, folder.read_status()))
+        return entries

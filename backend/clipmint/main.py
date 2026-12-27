@@ -108,7 +108,12 @@ def _view(folder: VideoFolder) -> VideoView:
 @app.get("/api/videos")
 def list_videos(store: Store) -> list[VideoView]:
     """List every video, newest first."""
-    return [_view(folder) for folder in reversed(store.folders())]
+    views = []
+    for folder in reversed(store.folders()):
+        # A finished download may move just now; the next poll shows it again.
+        with contextlib.suppress(FileNotFoundError):
+            views.append(_view(folder))
+    return views
 
 
 @app.post("/api/videos", status_code=status.HTTP_201_CREATED)
@@ -120,7 +125,7 @@ def import_url(body: UrlImport, store: Store) -> VideoView:
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Use um endereço que comece com http:// ou https://.",
         )
-    folder = store.new_folder()
+    folder = store.new_import()
     store.enqueue(folder, title=url, source_url=url)
     return _view(folder)
 
@@ -134,14 +139,15 @@ async def upload(filename: str, request: Request, store: Store) -> VideoView:
     """
     name = Path(filename)
     suffix = name.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,5}", name.suffix.lower()) else ""
-    folder = store.new_folder()
+    title = name.stem or "Vídeo"
+    folder = store.new_folder(title)
     partial = folder.path / "upload.part"
     try:
         with partial.open("wb") as file:
             async for chunk in request.stream():
                 await asyncio.to_thread(file.write, chunk)
         partial.replace(folder.path / f"source{suffix or '.video'}")
-        store.enqueue(folder, title=name.stem or "Vídeo")
+        store.enqueue(folder, title=title)
     except BaseException:  # Includes the client giving up halfway.
         shutil.rmtree(folder.path)
         raise

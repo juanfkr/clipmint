@@ -30,7 +30,7 @@ def video(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def folder(tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch) -> VideoFolder:
     store = VideoStore(tmp_path / "data")
-    folder = store.new_folder()
+    folder = store.new_folder("Video")
     (folder.path / "source.mp4").symlink_to(video)
     store.enqueue(folder, "Sample")
 

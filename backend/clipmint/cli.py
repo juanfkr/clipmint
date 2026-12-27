@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -34,7 +35,6 @@ def main() -> None:
 def _process(source: str) -> int:
     """Process one video now, without the worker, and return the exit code."""
     folder = _create_folder(VideoStore(config.DATA_DIR), source)
-    print(f"Folder: {folder.path}")
 
     def show(stage: Stage, progress: float) -> None:
         print(f"\r{stage:<12}{progress:4.0%}", end="", flush=True)
@@ -43,8 +43,10 @@ def _process(source: str) -> int:
         runner.process(folder, show)
     except PipelineError as error:
         print(f"\nError: {error}", file=sys.stderr)
+        if folder.library is not None:  # The download failed, so there is nothing to keep.
+            shutil.rmtree(folder.path)
         return 1
-    print()
+    print(f"\nFolder: {folder.path}")
     for clip in folder.read_clips():
         print(
             f"{folder.clip_path(clip.index)}  {clip.duration:.0f}s  "
@@ -55,11 +57,12 @@ def _process(source: str) -> int:
 
 def _create_folder(store: VideoStore, source: str) -> VideoFolder:
     """Register a URL or link a local file without copying it."""
-    folder = store.new_folder()
     if "://" in source:
+        folder = store.new_import()
         store.enqueue(folder, source, source_url=source)
     else:
         path = Path(source).resolve(strict=True)
+        folder = store.new_folder(path.stem)
         os.symlink(path, folder.path / f"source{path.suffix}")
         store.enqueue(folder, path.stem)
     return folder

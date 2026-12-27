@@ -30,7 +30,10 @@ uv run clipmint serve        # http://127.0.0.1:8000
 There is also a command line: `uv run clipmint process VIDEO_OR_URL`.
 
 The Whisper and face detection models are downloaded on first use. Videos and clips are kept in
-`data/`; to delete a video, delete its folder. Only import videos that you own or may reuse.
+`data/`, in folders such as `2026-12-22_13h41_Video_title`, so sorting by name also sorts by date.
+To delete a video, delete its folder. Links are downloaded in `.data-imports/` and only move to
+`data/` when complete. Failed downloads stay listed, so that you can retry them, until the app
+restarts. Only import videos that you own or may reuse.
 
 ## How it works
 

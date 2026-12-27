@@ -24,7 +24,7 @@ def client(store: VideoStore) -> Iterator[TestClient]:
 
 @pytest.fixture
 def finished(store: VideoStore) -> VideoFolder:
-    folder = store.new_folder()
+    folder = store.new_folder("Video")
     store.enqueue(folder, "Pronto")
     status = folder.read_status()
     status.state = State.DONE

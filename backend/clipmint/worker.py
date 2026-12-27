@@ -111,6 +111,7 @@ def main() -> None:
         # Two workers would process the same video twice.
         fcntl.flock(lock, fcntl.LOCK_EX)
         recover_interrupted(store)
+        store.discard_failed_imports()
         while os.getppid() == parent:
             if not run_once(store):
                 time.sleep(_POLL_SECONDS)
