@@ -40,7 +40,8 @@ def process(folder: VideoFolder, on_progress: StageCallback) -> None:
 
     progress = report(Stage.TRANSCRIBE)
     if not folder.transcript_path.exists():
-        folder.write_transcript(transcribe.transcribe(folder.audio_path, progress))
+        terms = folder.read_status().terms
+        folder.write_transcript(transcribe.transcribe(folder.audio_path, terms, progress))
 
     progress = report(Stage.SELECT)
     if not folder.clips_path.exists():

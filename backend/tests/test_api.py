@@ -38,7 +38,9 @@ def finished(store: VideoStore) -> VideoFolder:
 
 def test_upload_is_stored_and_queued(client: TestClient, store: VideoStore) -> None:
     response = client.put(
-        "/api/videos/upload", params={"filename": "../../Minha aula.MP4"}, content=b"video"
+        "/api/videos/upload",
+        params={"filename": "../../Minha aula.MP4", "terms": " evals "},
+        content=b"video",
     )
 
     assert response.status_code == 201
@@ -46,6 +48,7 @@ def test_upload_is_stored_and_queued(client: TestClient, store: VideoStore) -> N
     assert folder.source_path == folder.path / "source.mp4"
     assert folder.source_path.read_bytes() == b"video"
     assert folder.read_status().title == "Minha aula"
+    assert folder.read_status().terms == "evals"
     assert client.get("/api/videos").json()[0]["status"]["state"] == "queued"
 
 

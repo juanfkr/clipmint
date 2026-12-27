@@ -104,7 +104,8 @@ button,
   outline-offset: 2px;
 }
 
-.file {
+.file,
+.terms {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;

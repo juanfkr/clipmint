@@ -209,13 +209,16 @@ class VideoStore:
             if folder.library is not None and folder.read_status().state is State.FAILED:
                 shutil.rmtree(folder.path)
 
-    def enqueue(self, folder: VideoFolder, title: str, source_url: str | None = None) -> None:
+    def enqueue(
+        self, folder: VideoFolder, title: str, source_url: str | None = None, terms: str = ""
+    ) -> None:
         """Write the first status of a video, which makes it visible to the worker."""
         folder.write_status(
             VideoStatus(
                 id=uuid.uuid4().hex[:12],
                 title=title,
                 source_url=source_url,
+                terms=terms.strip(),
                 created_at=datetime.now(UTC),
             )
         )

@@ -46,7 +46,8 @@ function json(method: string, body: unknown): RequestInit {
 
 export const listVideos = () => request<Video[]>("/videos");
 
-export const importUrl = (url: string) => request<Video>("/videos", json("POST", { url }));
+export const importUrl = (url: string, terms: string) =>
+  request<Video>("/videos", json("POST", { url, terms }));
 
 export const retry = (id: string) => request<void>(`/videos/${id}/retry`, { method: "POST" });
 
@@ -54,10 +55,15 @@ export const changeLayout = (id: string, index: number, layout: Layout) =>
   request<void>(`/videos/${id}/clips/${index}/layout`, json("PUT", { layout }));
 
 /** Upload a file; uses XMLHttpRequest because fetch does not report upload progress. */
-export function upload(file: File, onProgress: (fraction: number) => void): Promise<void> {
+export function upload(
+  file: File,
+  terms: string,
+  onProgress: (fraction: number) => void,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `/api/videos/upload?filename=${encodeURIComponent(file.name)}`);
+    const query = new URLSearchParams({ filename: file.name, terms });
+    xhr.open("PUT", `/api/videos/upload?${query}`);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     };

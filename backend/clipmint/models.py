@@ -80,6 +80,8 @@ class VideoStatus(BaseModel):
     id: str
     title: str
     source_url: str | None = None
+    terms: str = ""
+    """Names and jargon said in the video, to help the transcription spell them."""
     created_at: datetime
     state: State = State.QUEUED
     stage: Stage | None = None

@@ -25,7 +25,9 @@ cd backend
 uv run clipmint serve        # http://127.0.0.1:8000
 ```
 
-There is also a command line: `uv run clipmint process VIDEO_OR_URL`.
+There is also a command line: `uv run clipmint process VIDEO_OR_URL`. Names and jargon that Whisper
+misspells can be listed in the interface, or with `--terms "evals, a16z"`. List only words that are
+really said in the video.
 
 The Whisper and face detection models are downloaded on first use. Videos and clips are kept in
 `data/`, in folders such as `2026-12-22_13h41_Video_title`, so sorting by name also sorts by date.
@@ -37,7 +39,7 @@ restarts. Only import videos that you own or may reuse.
 
 **The LLM points, the code measures.** A 4B model judges text well but is unreliable with numbers.
 It receives numbered sentences and answers with sentence IDs, constrained by a JSON schema. The
-code turns IDs into times, enforces 30-90 seconds at sentence boundaries and removes overlaps.
+code turns IDs into times, enforces 30-90 seconds, moves cuts that would break a sentence and removes overlaps.
 Invalid answers are retried, and if none is usable the video fails with a clear message.
 
 **Only speech produces clips.** The LLM only reads text, so videos with fewer than 40 words per

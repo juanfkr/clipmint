@@ -17,6 +17,14 @@ def test_sentences_end_at_punctuation_and_long_pauses() -> None:
     assert (sentences[0].start, sentences[0].end) == (0, 2)
 
 
+def test_long_sentence_is_split_at_its_last_comma() -> None:
+    words = [Word(start=i, end=i + 1, text=" a," if i == 14 else " a") for i in range(30)]
+
+    sentences = group_sentences([*words, Word(start=30, end=31, text=" fim.")])
+
+    assert [(s.start, s.end) for s in sentences] == [(0, 15), (15, 31)]
+
+
 def test_text_without_punctuation_is_still_split() -> None:
     words = [Word(start=i, end=i + 1, text=" a") for i in range(60)]
 

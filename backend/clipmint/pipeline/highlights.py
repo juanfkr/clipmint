@@ -15,11 +15,16 @@ from clipmint import config
 from clipmint.errors import PipelineError
 from clipmint.media import ProgressCallback
 from clipmint.models import Clip, Sentence, Transcript
+from clipmint.pipeline.transcribe import is_complete
 
 logger = logging.getLogger(__name__)
 
 _END_PADDING_SECONDS = 0.3
 _MAX_OVERLAP = 0.1
+# How many seconds a clip may move to avoid each kind of bad cut.
+_BROKEN_SENTENCE_COST = 60.0
+_OPEN_QUESTION_COST = 15.0
+_START_WEIGHT = 3.0
 
 _PROMPT = """\
 You are a video editor choosing excerpts of a long video to publish as short clips.
@@ -107,27 +112,25 @@ def split_windows(sentences: Sequence[Sentence]) -> list[range]:
 def to_clip(pick: Pick, sentences: Sequence[Sentence], window: range) -> Clip | None:
     """Turn a pick into a clip with a valid duration, or None if that is impossible.
 
-    Short picks grow forwards first, since what follows usually completes the idea.
-    Long picks lose their last sentences, which keeps the opening intact.
+    The model often starts or stops in the middle of an idea. Among the valid excerpts
+    that overlap the pick, this takes the closest one, where a bad cut counts as much
+    as being many seconds away.
     """
-    first, last = pick.start_id, pick.end_id
-    if first not in window or last not in window or first > last:
+    if pick.start_id not in window or pick.end_id not in window or pick.start_id > pick.end_id:
         return None
 
-    def duration(start: int, end: int) -> float:
-        return sentences[end].end - sentences[start].start
-
-    while last > first and duration(first, last) > config.MAX_CLIP_SECONDS:
-        last -= 1
-    while duration(first, last) < config.MIN_CLIP_SECONDS:
-        if last + 1 < len(sentences) and duration(first, last + 1) <= config.MAX_CLIP_SECONDS:
-            last += 1
-        elif first > 0 and duration(first - 1, last) <= config.MAX_CLIP_SECONDS:
-            first -= 1
-        else:
-            return None
-    if duration(first, last) > config.MAX_CLIP_SECONDS:
+    best: tuple[float, int, int] | None = None
+    for first in range(pick.end_id + 1):
+        for last in range(max(first, pick.start_id), len(sentences)):
+            duration = sentences[last].end - sentences[first].start
+            if duration > config.MAX_CLIP_SECONDS:
+                break
+            if duration >= config.MIN_CLIP_SECONDS:
+                option = (_cut_cost(pick, sentences, first, last), first, last)
+                best = option if best is None else min(best, option)
+    if best is None:
         return None
+    _, first, last = best
 
     start, end = sentences[first].start, sentences[last].end
     next_start = sentences[last + 1].start if last + 1 < len(sentences) else end
@@ -140,6 +143,24 @@ def to_clip(pick: Pick, sentences: Sequence[Sentence], window: range) -> Clip | 
         reason=pick.reason.strip(),
         score=pick.score,
     )
+
+
+def _cut_cost(pick: Pick, sentences: Sequence[Sentence], first: int, last: int) -> float:
+    """Rate how far an excerpt is from the pick, in seconds, plus penalties for bad cuts.
+
+    Moving the start costs more, because the opening is what the model chose best and
+    what follows a short pick usually completes the idea.
+    """
+    cost = _START_WEIGHT * abs(sentences[first].start - sentences[pick.start_id].start)
+    cost += abs(sentences[last].end - sentences[pick.end_id].end)
+    if first > 0 and not is_complete(sentences[first - 1], sentences[first]):
+        cost += _BROKEN_SENTENCE_COST
+    following = sentences[last + 1] if last + 1 < len(sentences) else None
+    if not is_complete(sentences[last], following):
+        cost += _BROKEN_SENTENCE_COST
+    elif sentences[last].text.endswith("?"):
+        cost += _OPEN_QUESTION_COST
+    return cost
 
 
 def keep_best(candidates: Sequence[Clip], max_clips: int = config.MAX_CLIPS) -> list[Clip]:

@@ -32,6 +32,7 @@ class UrlImport(BaseModel):
     """Request to import a video from the web."""
 
     url: str
+    terms: str = ""
 
 
 class LayoutChange(BaseModel):
@@ -126,12 +127,12 @@ def import_url(body: UrlImport, store: Store) -> VideoView:
             "Use um endereço que comece com http:// ou https://.",
         )
     folder = store.new_import()
-    store.enqueue(folder, title=url, source_url=url)
+    store.enqueue(folder, title=url, source_url=url, terms=body.terms)
     return _view(folder)
 
 
 @app.put("/api/videos/upload", status_code=status.HTTP_201_CREATED)
-async def upload(filename: str, request: Request, store: Store) -> VideoView:
+async def upload(filename: str, request: Request, store: Store, terms: str = "") -> VideoView:
     """Queue an uploaded video, sent as the raw request body.
 
     A raw body goes straight to its final disk, while a multipart form would first
@@ -147,7 +148,7 @@ async def upload(filename: str, request: Request, store: Store) -> VideoView:
             async for chunk in request.stream():
                 await asyncio.to_thread(file.write, chunk)
         partial.replace(folder.path / f"source{suffix or '.video'}")
-        store.enqueue(folder, title=title)
+        store.enqueue(folder, title=title, terms=terms)
     except BaseException:  # Includes the client giving up halfway.
         shutil.rmtree(folder.path)
         raise
