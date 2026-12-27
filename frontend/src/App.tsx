@@ -22,6 +22,7 @@ function statusText({ state, stage, progress }: Video["status"]): string {
 export function App() {
   const [videos, setVideos] = useState<Video[] | null>(null);
   const [url, setUrl] = useState("");
+  const [terms, setTerms] = useState("");
   const [uploading, setUploading] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -65,15 +66,19 @@ export function App() {
   async function sendFile(file: File | undefined) {
     if (!file || uploading !== null) return;
     setUploading(0);
-    await run(() => upload(file, setUploading));
+    await run(async () => {
+      await upload(file, terms, setUploading);
+      setTerms("");
+    });
     setUploading(null);
   }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      await importUrl(url);
+      await importUrl(url, terms);
       setUrl("");
+      setTerms("");
     });
   }
 
@@ -101,6 +106,16 @@ export function App() {
           />
           <button type="submit">Importar</button>
         </form>
+        <label className="terms">
+          Nomes e termos falados no vídeo (opcional, preencha antes de enviar)
+          <input
+            type="text"
+            maxLength={300}
+            placeholder="evals, a16z, Volta Redonda"
+            value={terms}
+            onChange={(event) => setTerms(event.target.value)}
+          />
+        </label>
         <label className="file">
           {uploading === null
             ? "ou escolha um arquivo (também dá para arrastar até aqui)"
@@ -129,7 +144,7 @@ export function App() {
       )}
       {videos?.length === 0 && <p className="muted">Nenhum vídeo ainda.</p>}
 
-      {videos?.map(({ status, clips, pending_layouts }) => (
+      {videos?.map(({ status, clips, pending_edits }) => (
         <section key={status.id} className="video">
           <h2>{status.title}</h2>
           <div className="status">
@@ -150,7 +165,7 @@ export function App() {
                 key={clip.index}
                 videoId={status.id}
                 clip={clip}
-                pendingLayout={pending_layouts[clip.index]}
+                pendingEdit={pending_edits[clip.index]}
                 onChange={() => void refresh()}
                 onError={showError}
               />

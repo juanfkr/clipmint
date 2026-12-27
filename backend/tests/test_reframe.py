@@ -1,16 +1,21 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from clipmint.media import MediaInfo
-from clipmint.models import Clip, Layout, Method
+from clipmint.models import Clip, Layout
 from clipmint.pipeline.reframe import (
     Crop,
+    Face,
     FaceSample,
     Framing,
+    Shot,
     faces_are_prominent,
+    find_camera,
     plan_crops,
     plan_framing,
+    plan_shots,
 )
 from clipmint.pipeline.render import build_filter
 
@@ -65,16 +70,71 @@ def test_rare_faces_are_not_prominent() -> None:
 
 def test_vertical_sources_always_use_fit() -> None:
     info = MediaInfo(duration=60, width=1080, height=1920, has_audio=True)
-    clip = Clip(index=1, start=0, end=30, title="t", score=1, method=Method.SPEECH)
+    clip = Clip(index=1, start=0, end=30, title="t", score=1, chosen_layout=Layout.FACE)
 
-    framing = plan_framing(Path("unused.mp4"), info, clip, Layout.FACE)
-
-    assert framing == Framing(Layout.FIT)
+    assert plan_framing(Path("unused.mp4"), info, clip).layout is Layout.FIT
 
 
 def test_crop_expression_accumulates_scene_differences() -> None:
-    framing = Framing(Layout.FACE, 608, (Crop(0, 100), Crop(2, 400), Crop(5, 50)))
+    framing = Framing((Shot(0, Layout.FACE, (Crop(0, 100), Crop(2, 400), Crop(5, 50))),), 608)
 
     graph = build_filter(framing)
 
     assert "'100+(300)*gte(t,1.9995)+(-350)*gte(t,4.9995)'" in graph
+
+
+INFO = MediaInfo(duration=60, width=1920, height=1080, has_audio=True)
+WEBCAM = Face(0.9, 0.2, 0.06, 0.14)
+CLOSE_UP = Face(0.5, 0.4, 0.2, 0.5)
+
+
+def scene(start: float, seconds: float, *faces: Face, flatness: float = 0.1) -> list[FaceSample]:
+    center = next((f.x for f in faces if f.height >= 0.15), None)
+    return [FaceSample(start + i / 3, center, faces, flatness) for i in range(round(seconds * 3))]
+
+
+def layouts(samples: list[FaceSample], starts: list[float]) -> list[tuple[float, Layout]]:
+    return [(shot.start, shot.layout) for shot in plan_shots(samples, starts, INFO)]
+
+
+def test_each_scene_gets_the_layout_that_suits_it() -> None:
+    samples = [*scene(0, 5, CLOSE_UP), *scene(5, 5, WEBCAM), *scene(10, 5), *scene(15, 5)]
+
+    assert layouts(samples, [0, 5, 10, 15]) == [
+        (0, Layout.FACE),
+        (5, Layout.SPLIT),
+        (10, Layout.FIT),  # Joined with the next scene.
+    ]
+
+
+def test_very_short_scene_keeps_the_previous_layout() -> None:
+    samples = [*scene(0, 5, WEBCAM), *scene(5, 0.67), *scene(5.67, 5, WEBCAM)]
+
+    assert layouts(samples, [0, 5, 5.67]) == [(0, Layout.SPLIT)]
+
+
+def test_screens_with_text_are_shown_whole() -> None:
+    assert layouts(scene(0, 5, WEBCAM, flatness=0.8), [0]) == [(0, Layout.FIT)]
+
+
+@pytest.mark.parametrize("x", [0.1, 0.25, 0.75, 0.9])
+def test_split_panels_fit_the_frame_and_show_the_webcam_once(x: float) -> None:
+    [shot] = plan_shots(scene(0, 5, replace(WEBCAM, x=x)), [0], INFO)
+
+    assert shot.camera is not None and shot.content is not None
+    for box, ratio in ((shot.camera, 1080 / 768), (shot.content, 1080 / 1152)):
+        assert 0 <= box.left <= 1920 - box.width
+        assert 0 <= box.top <= 1080 - box.height
+        assert box.width / box.height == pytest.approx(ratio, rel=0.02)
+    assert not shot.content.left < x * 1920 < shot.content.left + shot.content.width
+
+
+def test_only_a_fixed_lonely_face_at_a_side_is_a_webcam() -> None:
+    moving = [FaceSample(i / 3, None, (replace(WEBCAM, x=0.75 + i * 0.02),)) for i in range(12)]
+
+    assert find_camera(scene(0, 5, WEBCAM)) == WEBCAM
+    assert find_camera(scene(0, 5, replace(WEBCAM, x=0.5))) is None
+    assert find_camera(moving) is None
+    assert find_camera(scene(0, 5, WEBCAM, replace(WEBCAM, x=0.1))) is None
+    assert find_camera([*scene(0, 2, WEBCAM), *scene(2, 8)]) is None
+    assert find_camera([*scene(0, 2, WEBCAM), *scene(2, 8)], chosen=True) == WEBCAM

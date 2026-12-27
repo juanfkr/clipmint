@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from clipmint import config
-from clipmint.models import Clip, Layout, State, VideoStatus
+from clipmint.models import Clip, ClipEdit, Sentence, State, VideoStatus
 from clipmint.pipeline.ingest import is_supported_url
 from clipmint.storage import VideoFolder, VideoNotFoundError, VideoStore
 
@@ -32,12 +32,7 @@ class UrlImport(BaseModel):
     """Request to import a video from the web."""
 
     url: str
-
-
-class LayoutChange(BaseModel):
-    """Request to render a clip with another layout."""
-
-    layout: Layout
+    terms: str = ""
 
 
 class VideoView(BaseModel):
@@ -45,7 +40,7 @@ class VideoView(BaseModel):
 
     status: VideoStatus
     clips: list[Clip]
-    pending_layouts: dict[int, Layout]
+    pending_edits: dict[int, ClipEdit]
 
 
 async def _keep_worker_running() -> None:
@@ -101,14 +96,19 @@ def _view(folder: VideoFolder) -> VideoView:
     return VideoView(
         status=folder.read_status(),
         clips=folder.read_clips(),
-        pending_layouts=folder.layout_requests(),
+        pending_edits=folder.edit_requests(),
     )
 
 
 @app.get("/api/videos")
 def list_videos(store: Store) -> list[VideoView]:
     """List every video, newest first."""
-    return [_view(folder) for folder in reversed(store.folders())]
+    views = []
+    for folder in reversed(store.folders()):
+        # A finished download may move just now; the next poll shows it again.
+        with contextlib.suppress(FileNotFoundError):
+            views.append(_view(folder))
+    return views
 
 
 @app.post("/api/videos", status_code=status.HTTP_201_CREATED)
@@ -120,13 +120,13 @@ def import_url(body: UrlImport, store: Store) -> VideoView:
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Use um endereço que comece com http:// ou https://.",
         )
-    folder = store.new_folder()
-    store.enqueue(folder, title=url, source_url=url)
+    folder = store.new_import()
+    store.enqueue(folder, title=url, source_url=url, terms=body.terms)
     return _view(folder)
 
 
 @app.put("/api/videos/upload", status_code=status.HTTP_201_CREATED)
-async def upload(filename: str, request: Request, store: Store) -> VideoView:
+async def upload(filename: str, request: Request, store: Store, terms: str = "") -> VideoView:
     """Queue an uploaded video, sent as the raw request body.
 
     A raw body goes straight to its final disk, while a multipart form would first
@@ -134,14 +134,15 @@ async def upload(filename: str, request: Request, store: Store) -> VideoView:
     """
     name = Path(filename)
     suffix = name.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,5}", name.suffix.lower()) else ""
-    folder = store.new_folder()
+    title = name.stem or "Vídeo"
+    folder = store.new_folder(title)
     partial = folder.path / "upload.part"
     try:
         with partial.open("wb") as file:
             async for chunk in request.stream():
                 await asyncio.to_thread(file.write, chunk)
         partial.replace(folder.path / f"source{suffix or '.video'}")
-        store.enqueue(folder, title=name.stem or "Vídeo")
+        store.enqueue(folder, title=title, terms=terms)
     except BaseException:  # Includes the client giving up halfway.
         shutil.rmtree(folder.path)
         raise
@@ -156,12 +157,20 @@ def retry(folder: Folder) -> None:
     folder.request_retry()
 
 
-@app.put("/api/videos/{video_id}/clips/{index}/layout", status_code=status.HTTP_202_ACCEPTED)
-def change_layout(index: int, body: LayoutChange, folder: Folder) -> None:
-    """Queue a new render of a clip with another layout."""
+@app.get("/api/videos/{video_id}/sentences")
+def list_sentences(folder: Folder) -> list[Sentence]:
+    """List what is said in the video, to help choosing where a clip starts and ends."""
+    if not folder.transcript_path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "O vídeo ainda não foi transcrito.")
+    return folder.read_transcript().sentences
+
+
+@app.put("/api/videos/{video_id}/clips/{index}", status_code=status.HTTP_202_ACCEPTED)
+def edit_clip(index: int, body: ClipEdit, folder: Folder) -> None:
+    """Queue a new render of a clip with other times, layout or pauses."""
     if all(clip.index != index for clip in folder.read_clips()):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Clip não encontrado.")
-    folder.request_layout(index, body.layout)
+    folder.request_edit(index, body)
 
 
 @app.get("/api/videos/{video_id}/clips/{index}/file")

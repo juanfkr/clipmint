@@ -16,9 +16,18 @@ _MAX_PAUSE_SECONDS = 2.0
 _MAX_SENTENCE_SECONDS = 25.0
 
 
-def transcribe(audio: Path, on_progress: ProgressCallback) -> Transcript:
+def transcribe(audio: Path, terms: str, on_progress: ProgressCallback) -> Transcript:
     """Transcribe a 16 kHz mono WAV file in a separate process."""
-    return run_isolated(_transcribe, audio, on_progress=on_progress)
+    return run_isolated(_transcribe, audio, terms, on_progress=on_progress)
+
+
+def is_complete(sentence: Sentence, following: Sentence | None) -> bool:
+    """Tell whether speech really stops here, instead of being split for its length."""
+    return (
+        following is None
+        or sentence.text.endswith(_SENTENCE_ENDINGS)
+        or following.start - sentence.end > _MAX_PAUSE_SECONDS
+    )
 
 
 def group_sentences(words: list[Word]) -> list[Sentence]:
@@ -26,27 +35,29 @@ def group_sentences(words: list[Word]) -> list[Sentence]:
 
     Whisper segments often stop mid-sentence, so they are unsuitable as places to
     cut. A sentence ends at final punctuation, at a long pause, or when it gets so
-    long that the punctuation is probably missing.
+    long that the punctuation is probably missing. In that case it is split at its
+    last comma, if there is one.
     """
     sentences: list[Sentence] = []
     current: list[Word] = []
 
-    def close() -> None:
-        if current:
-            text = "".join(word.text for word in current).strip()
-            sentences.append(Sentence(start=current[0].start, end=current[-1].end, text=text))
-            current.clear()
+    def close(count: int) -> None:
+        part = current[:count]
+        if part:
+            text = "".join(word.text for word in part).strip()
+            sentences.append(Sentence(start=part[0].start, end=part[-1].end, text=text))
+            del current[:count]
 
     for word in words:
-        if current and (
-            word.start - current[-1].end > _MAX_PAUSE_SECONDS
-            or word.end - current[0].start > _MAX_SENTENCE_SECONDS
-        ):
-            close()
+        if current and word.start - current[-1].end > _MAX_PAUSE_SECONDS:
+            close(len(current))
+        while current and word.end - current[0].start > _MAX_SENTENCE_SECONDS:
+            commas = [i for i, w in enumerate(current, start=1) if w.text.rstrip().endswith(",")]
+            close(commas[-1] if commas else len(current))
         current.append(word)
         if word.text.rstrip().endswith(_SENTENCE_ENDINGS):
-            close()
-    close()
+            close(len(current))
+    close(len(current))
     return sentences
 
 
@@ -61,7 +72,7 @@ def _read_samples(audio: Path) -> npt.NDArray[np.float32]:
     return pcm.astype(np.float32) / np.float32(32768)
 
 
-def _transcribe(on_progress: ProgressCallback, audio: Path) -> Transcript:
+def _transcribe(on_progress: ProgressCallback, audio: Path, terms: str) -> Transcript:
     """Load the model and transcribe; runs in the child process."""
     from faster_whisper import WhisperModel  # Imported here to keep the parent light.
 
@@ -80,6 +91,8 @@ def _transcribe(on_progress: ProgressCallback, audio: Path) -> Transcript:
         # and no memory of the previous text keep such audio from taking many times longer.
         temperature=[0.0, 0.4],
         condition_on_previous_text=False,
+        # Only words that are really said: Whisper may insert others, such as the title.
+        hotwords=terms or None,
     )
     words: list[Word] = []
     for segment in segments:

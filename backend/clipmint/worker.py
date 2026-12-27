@@ -88,17 +88,17 @@ def _handle_requests(folder: VideoFolder) -> None:
 
     if status.state is not State.DONE:
         return
-    for index, layout in folder.layout_requests().items():
+    for index, edit in folder.edit_requests().items():
         try:
-            runner.change_layout(folder, index, layout)
+            runner.edit_clip(folder, index, edit)
             status.error = None
         except PipelineError as failure:
             status.error = str(failure)
         except Exception:
-            logger.exception("Could not change the layout of clip %d of %s", index, folder.id)
+            logger.exception("Could not edit clip %d of %s", index, folder.id)
             status.error = "Erro inesperado. Veja os detalhes no terminal."
         folder.write_status(status)
-        folder.clear_layout_request(index, layout)
+        folder.clear_edit_request(index, edit)
 
 
 def main() -> None:
@@ -111,6 +111,7 @@ def main() -> None:
         # Two workers would process the same video twice.
         fcntl.flock(lock, fcntl.LOCK_EX)
         recover_interrupted(store)
+        store.discard_failed_imports()
         while os.getppid() == parent:
             if not run_once(store):
                 time.sleep(_POLL_SECONDS)

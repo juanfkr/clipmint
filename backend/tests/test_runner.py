@@ -7,8 +7,11 @@ from pathlib import Path
 import pytest
 
 from clipmint.errors import PipelineError
-from clipmint.models import Clip, Layout, Method, Sentence, Stage, Transcript, Word
+from clipmint.models import Clip, ClipEdit, Layout, Sentence, Stage, Transcript, Word
 from clipmint.pipeline import ingest, runner
+from clipmint.pipeline.pauses import Part
+from clipmint.pipeline.reframe import Box, Crop, Framing, Shot
+from clipmint.pipeline.render import render_clip
 from clipmint.storage import VideoFolder, VideoStore
 
 
@@ -30,7 +33,7 @@ def video(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def folder(tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch) -> VideoFolder:
     store = VideoStore(tmp_path / "data")
-    folder = store.new_folder()
+    folder = store.new_folder("Video")
     (folder.path / "source.mp4").symlink_to(video)
     store.enqueue(folder, "Sample")
 
@@ -38,7 +41,7 @@ def folder(tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch) -> Vide
     transcript = Transcript(
         language="pt", sentences=[Sentence(start=0, end=40, text="a")], words=words
     )
-    clip = Clip(index=1, start=5, end=35, title="Teste", score=90, method=Method.SPEECH)
+    clip = Clip(index=1, start=5, end=35, title="Teste", score=90)
     monkeypatch.setattr(runner.transcribe, "transcribe", lambda *_: transcript)
     monkeypatch.setattr(runner.highlights, "select_from_speech", lambda *_: [clip])
     return folder
@@ -73,24 +76,80 @@ def test_pipeline_renders_vertical_clips_and_resumes(
     runner.process(folder, lambda *_: None)
 
 
-def test_user_can_change_the_layout(folder: VideoFolder) -> None:
+def test_user_can_edit_a_clip(folder: VideoFolder) -> None:
     runner.process(folder, lambda *_: None)
 
-    runner.change_layout(folder, 1, Layout.FACE)
+    runner.edit_clip(folder, 1, ClipEdit(start=30, end=60, layout=Layout.FACE))
 
-    assert folder.read_clips()[0].layout is Layout.FACE
-    video = probe_streams(folder.clip_path(1))["video"]
-    assert (video["width"], video["height"]) == (1080, 1920)
+    [clip] = folder.read_clips()
+    assert clip.layout is Layout.FACE
+    assert (clip.start, clip.end, clip.revision) == (30, 40, 2)  # The video has 40 seconds.
+    streams = probe_streams(folder.clip_path(1))
+    assert (streams["video"]["width"], streams["video"]["height"]) == (1080, 1920)
+    assert float(str(streams["video"]["duration"])) == pytest.approx(10, abs=0.2)
 
 
-def test_audio_peaks_are_used_when_the_llm_finds_nothing(
+def test_failed_edit_keeps_the_clip(folder: VideoFolder) -> None:
+    runner.process(folder, lambda *_: None)
+    before = folder.read_clips()
+
+    with pytest.raises(PipelineError, match="webcam"):
+        runner.edit_clip(folder, 1, ClipEdit(start=0, end=10, layout=Layout.SPLIT))
+    with pytest.raises(PipelineError, match="fim do vídeo"):
+        runner.edit_clip(folder, 1, ClipEdit(start=39, end=50))
+
+    assert folder.read_clips() == before
+
+
+def test_pauses_are_cut_from_image_and_sound(tmp_path: Path) -> None:
+    source, output = tmp_path / "source.mp4", tmp_path / "out.mp4"
+    make_video(source, 12)
+    clip = Clip(index=1, start=1, end=11, title="t", score=1)
+    camera, content = Box(200, 20, 80, 56), Box(60, 0, 168, 180)
+    shots = (
+        Shot(0, Layout.FIT),
+        Shot(3, Layout.FACE, (Crop(3, 20), Crop(5, 100))),
+        Shot(6, Layout.SPLIT, camera=camera, content=content),
+    )
+    kept = [Part(0, 2), Part(4, 7.5), Part(8, 10)]
+
+    render_clip(source, clip, Framing(shots, 100), kept, output, lambda _: None)
+
+    streams = probe_streams(output)
+    assert (streams["video"]["width"], streams["video"]["height"]) == (1080, 1920)
+    assert float(str(streams["video"]["duration"])) == pytest.approx(7.5, abs=0.15)
+    assert float(str(streams["audio"]["duration"])) == pytest.approx(7.5, abs=0.05)
+
+
+def test_video_fails_when_the_llm_finds_nothing(
     folder: VideoFolder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(runner.highlights, "select_from_speech", lambda *_: [])
 
-    runner.process(folder, lambda *_: None)
+    with pytest.raises(PipelineError, match="Nenhum trecho"):
+        runner.process(folder, lambda *_: None)
 
-    assert folder.read_clips()[0].method is Method.AUDIO
+    assert not folder.clips_path.exists()
+
+
+def test_video_with_little_speech_is_rejected_before_the_llm(
+    folder: VideoFolder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    words = [Word(start=i, end=i + 1, text=" a") for i in range(20)]  # 30 words per minute.
+    transcript = Transcript(
+        language="pt", sentences=[Sentence(start=0, end=20, text="a")], words=words
+    )
+    monkeypatch.setattr(runner.transcribe, "transcribe", lambda *_: transcript)
+
+    def fail(*_: object) -> None:
+        raise AssertionError("the LLM was called")
+
+    monkeypatch.setattr(runner.highlights, "select_from_speech", fail)
+
+    with pytest.raises(PipelineError, match="pouca fala"):
+        runner.process(folder, lambda *_: None)
+
+    assert not folder.clips_path.exists()
 
 
 @pytest.mark.parametrize(

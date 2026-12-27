@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from clipmint.errors import PipelineError
-from clipmint.models import Clip, Method, Sentence, Transcript, Word
+from clipmint.models import Clip, Sentence, Transcript, Word
 from clipmint.pipeline import highlights
 from clipmint.pipeline.highlights import Pick, keep_best, split_windows, to_clip
 
@@ -18,7 +18,7 @@ def make_pick(start_id: int, end_id: int) -> Pick:
 
 
 def make_clip(start: float, end: float, score: int) -> Clip:
-    return Clip(index=1, start=start, end=end, title="t", score=score, method=Method.SPEECH)
+    return Clip(index=1, start=start, end=end, title="t", score=score)
 
 
 def test_valid_pick_keeps_its_sentences() -> None:
@@ -51,6 +51,36 @@ def test_ids_outside_the_window_are_rejected(start_id: int, end_id: int) -> None
 def test_impossible_duration_is_rejected() -> None:
     assert to_clip(make_pick(0, 1), make_sentences(2), range(2)) is None
     assert to_clip(make_pick(0, 0), make_sentences(3, seconds=100), range(3)) is None
+
+
+def test_cuts_move_to_complete_sentences() -> None:
+    sentences = make_sentences(20)
+    for i in (4, 9):  # Split for their length, so 5 and 10 continue them.
+        sentences[i] = sentences[i].model_copy(update={"text": "talvez os"})
+
+    clip = to_clip(make_pick(5, 9), sentences, range(20))
+
+    assert clip is not None
+    assert (clip.start, clip.end) == (40, 90)
+
+
+def test_clip_does_not_end_on_an_open_question() -> None:
+    sentences = make_sentences(20)
+    sentences[5] = sentences[5].model_copy(update={"text": "Certo?"})
+
+    clip = to_clip(make_pick(2, 5), sentences, range(20))
+
+    assert clip is not None
+    assert clip.end != 60
+
+
+def test_unpunctuated_speech_still_gives_a_clip() -> None:
+    sentences = [s.model_copy(update={"text": "a"}) for s in make_sentences(20)]
+
+    clip = to_clip(make_pick(8, 11), sentences, range(20))
+
+    assert clip is not None
+    assert (clip.start, clip.end) == (80, 120)
 
 
 def test_padding_never_exceeds_the_maximum_or_reaches_the_next_sentence() -> None:

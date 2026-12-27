@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from clipmint.main import app, get_store
-from clipmint.models import Clip, Layout, Method, State
+from clipmint.models import Clip, ClipEdit, Layout, Sentence, State, Transcript
 from clipmint.storage import VideoFolder, VideoStore
 
 
@@ -24,14 +24,12 @@ def client(store: VideoStore) -> Iterator[TestClient]:
 
 @pytest.fixture
 def finished(store: VideoStore) -> VideoFolder:
-    folder = store.new_folder()
+    folder = store.new_folder("Video")
     store.enqueue(folder, "Pronto")
     status = folder.read_status()
     status.state = State.DONE
     folder.write_status(status)
-    clip = Clip(
-        index=1, start=0, end=30, title="O quê? É/isso", score=9, method=Method.SPEECH, layout="fit"
-    )
+    clip = Clip(index=1, start=0, end=30, title="O quê? É/isso", score=9, layout="fit")
     folder.write_clips([clip])
     folder.clips_dir.mkdir()
     folder.clip_path(1).write_bytes(b"0123456789")
@@ -40,7 +38,9 @@ def finished(store: VideoStore) -> VideoFolder:
 
 def test_upload_is_stored_and_queued(client: TestClient, store: VideoStore) -> None:
     response = client.put(
-        "/api/videos/upload", params={"filename": "../../Minha aula.MP4"}, content=b"video"
+        "/api/videos/upload",
+        params={"filename": "../../Minha aula.MP4", "terms": " evals "},
+        content=b"video",
     )
 
     assert response.status_code == 201
@@ -48,6 +48,7 @@ def test_upload_is_stored_and_queued(client: TestClient, store: VideoStore) -> N
     assert folder.source_path == folder.path / "source.mp4"
     assert folder.source_path.read_bytes() == b"video"
     assert folder.read_status().title == "Minha aula"
+    assert folder.read_status().terms == "evals"
     assert client.get("/api/videos").json()[0]["status"]["state"] == "queued"
 
 
@@ -71,14 +72,40 @@ def test_clip_can_be_played_and_downloaded(client: TestClient, finished: VideoFo
     assert client.get(url.replace("clips/1", "clips/2")).status_code == 404
 
 
-def test_layout_change_is_left_for_the_worker(client: TestClient, finished: VideoFolder) -> None:
-    url = f"/api/videos/{finished.id}/clips/1/layout"
+def test_edit_is_left_for_the_worker(client: TestClient, finished: VideoFolder) -> None:
+    url = f"/api/videos/{finished.id}/clips/1"
+    edit = {"start": 5, "end": 45.5, "layout": "face", "cut_pauses": False}
 
-    assert client.put(url, json={"layout": "face"}).status_code == 202
-    assert client.put(url, json={"layout": "other"}).status_code == 422
+    assert client.put(url, json=edit).status_code == 202
+    assert client.put(url.replace("clips/1", "clips/2"), json=edit).status_code == 404
 
-    assert finished.layout_requests() == {1: Layout.FACE}
-    assert client.get("/api/videos").json()[0]["pending_layouts"] == {"1": "face"}
+    expected = ClipEdit(start=5, end=45.5, layout=Layout.FACE, cut_pauses=False)
+    assert finished.edit_requests() == {1: expected}
+    assert client.get("/api/videos").json()[0]["pending_edits"] == {"1": edit}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"end": 5}, {"end": 1}, {"end": 500}, {"start": -1}, {"layout": "mixed"}, {"layout": "other"}],
+)
+def test_invalid_edits_are_rejected(
+    client: TestClient, finished: VideoFolder, change: dict[str, object]
+) -> None:
+    edit = {"start": 5, "end": 45, "layout": None, "cut_pauses": True} | change
+
+    assert client.put(f"/api/videos/{finished.id}/clips/1", json=edit).status_code == 422
+
+
+def test_sentences_are_listed_after_the_transcription(
+    client: TestClient, finished: VideoFolder
+) -> None:
+    url = f"/api/videos/{finished.id}/sentences"
+    assert client.get(url).status_code == 404
+
+    sentence = Sentence(start=0, end=2, text="Olá.")
+    finished.write_transcript(Transcript(language="pt", sentences=[sentence], words=[]))
+
+    assert client.get(url).json() == [{"start": 0, "end": 2, "text": "Olá."}]
 
 
 def test_only_failed_videos_can_be_retried(client: TestClient, finished: VideoFolder) -> None:
